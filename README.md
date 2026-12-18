@@ -4,6 +4,8 @@ A deliberately over-engineered microservice setup. Ninety-five languages, each i
 
 Nobody has proven that every starting number reaches 1. So this is an unsolved conjecture, spread over COBOL, INTERCAL, a spreadsheet, an Ansible playbook and a picture.
 
+![The Hailstone Relay web client mid-run: the current number, seed and peak, a hailstone chart of the chain so far, the relay log of which language made each hop, and the leaderboard of run times](docs/screenshot.png)
+
 ## Why?
 
 Why not!
