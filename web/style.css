@@ -8,12 +8,6 @@
   font-display: swap;
 }
 
-@font-face {
-  font-family: "Routed Gothic Wide";
-  src: url("fonts/routed-gothic-wide.woff2") format("woff2");
-  font-display: swap;
-}
-
 :root {
   color-scheme: light dark;
   --paper: light-dark(#fafdfa, #12332d);
@@ -25,6 +19,7 @@
   --rise: light-dark(#c8321c, #ff8f70);
   --fall: light-dark(#1d55c0, #8fcaff);
   --mark: light-dark(#f0a800, #ffd04a);
+  --focus: light-dark(#a86400, #ffd04a);
   --ground: light-dark(#1c4a39, #081f1a);
   --on-ground: #eaf6f0;
   --on-ground-2: #b4d3c6;
@@ -89,7 +84,7 @@ h2 {
 }
 
 :focus-visible {
-  outline: 3px solid var(--mark);
+  outline: 3px solid var(--focus);
   outline-offset: 2px;
 }
 
@@ -523,6 +518,7 @@ code {
   padding: 8px var(--edge) 16px;
   background: var(--ground);
   color: var(--on-ground);
+  --focus: #ffd04a;
 }
 
 .ground #records {
