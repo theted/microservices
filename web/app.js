@@ -417,7 +417,8 @@ const main = async () => {
   const team = () => (only.checked ? services.filter((service) => service.tier === tier) : services);
   // How many really take part, which is fewer when containers are stopped.
   const showTeam = () => {
-    const count = team().filter((service) => relay.standing(service) !== "absent").length;
+    const present = team().filter((service) => relay.standing(service) !== "absent");
+    const count = present.length || team().length; // with nobody there, the notice says so
     const languages = `${count} ${count === 1 ? "language" : "languages"}${only.checked ? ` (${tier})` : ""}`;
     $("language-count").textContent = count === 1 ? `${languages} hands` : `${languages} pass`;
   };
