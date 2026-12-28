@@ -31,7 +31,7 @@ test("a seed is a whole number from 1 to 9,999", () => {
 
 test("run times under a millisecond stay readable", () => {
   assert.deepEqual(
-    [0.4231, 0.9, 0.996, 2.06, 9.96, 12.4, 370, 994.9, 996, 4999, 9960, 12000].map(formatMs),
+    [0.4231, 0.9, 0.996, 2.06, 9.96, 12.4, 370, 994.9, 996, 4999, 9960, 12000].map((ms) => formatMs(ms).replace("\u00a0", " ")),
     ["0.42 ms", "0.90 ms", "1.0 ms", "2.1 ms", "10 ms", "12 ms", "370 ms", "995 ms", "1.0 s", "5.0 s", "10 s", "12 s"],
   );
 });

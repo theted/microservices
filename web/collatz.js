@@ -23,9 +23,10 @@ export const parseSeed = (text) => {
 export const format = new Intl.NumberFormat("en").format;
 
 // Two figures are enough to tell 0.62 ms from 0.9 ms; whole numbers from 10 up.
+// The space in between never breaks a line.
 export const formatMs = (ms) => {
-  if (ms >= 9950) return `${Math.round(ms / 1000)} s`;
-  if (ms >= 995) return `${(ms / 1000).toFixed(1)} s`;
-  if (ms >= 9.95) return `${Math.round(ms)} ms`;
-  return `${ms < 0.995 ? ms.toFixed(2) : ms.toFixed(1)} ms`;
+  if (ms >= 9950) return `${Math.round(ms / 1000)}\u00a0s`;
+  if (ms >= 995) return `${(ms / 1000).toFixed(1)}\u00a0s`;
+  if (ms >= 9.95) return `${Math.round(ms)}\u00a0ms`;
+  return `${ms < 0.995 ? ms.toFixed(2) : ms.toFixed(1)}\u00a0ms`;
 };
