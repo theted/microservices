@@ -53,6 +53,7 @@ const main = async () => {
   let inspected = null; // the hop under the pointer or the arrow keys, or null
   let waiting = 0;
   let countdown = 0;
+  let lookAt = 0; // when the relay looks for running languages again
 
   // --- The chart, the stone and the number ------------------------------------
 
@@ -137,6 +138,14 @@ const main = async () => {
     while (log.children.length > LOG_LIMIT) log.lastChild.remove();
   };
 
+  // "Go, COBOL and 12 more"
+  const listOf = (group) => {
+    const named = group.length > 3 ? group.slice(0, 2) : group;
+    const parts = named.map(({ id }) => langButton(id));
+    if (group.length > 3) parts.push(`${group.length - 2} more`);
+    return parts.flatMap((part, i) => (i === 0 ? [part] : [i === parts.length - 1 ? " and " : ", ", part]));
+  };
+
   const logStart = (chain) => logLine("start", "🎲 ", seedButton(chain.seed), " goes up");
 
   const logHop = (hop) => {
@@ -201,7 +210,7 @@ const main = async () => {
 
   // --- The table and the cards --------------------------------------------------
 
-  const board = createBoard({ services, language: records.language, benchedUntil: (id) => relay?.benchedUntil(id) ?? 0 });
+  const board = createBoard({ services, language: records.language, standing: (service) => relay?.standing(service) ?? "ready" });
   const card = createCard({ services, language: records.language, shown: board.shown });
 
   // --- Trouble ------------------------------------------------------------------
@@ -209,6 +218,14 @@ const main = async () => {
   const showNotice = (...content) => {
     $("notice").replaceChildren(...content);
     $("notice").hidden = content.length === 0;
+  };
+
+  const lookAgain = el("button", { type: "button" }, "Look now");
+  lookAgain.addEventListener("click", () => relay.retry());
+  const nextLook = el("span", { "aria-hidden": "true" });
+  const showNextLook = () => {
+    const seconds = Math.max(Math.ceil((lookAt - Date.now()) / 1000), 0);
+    nextLook.textContent = Number.isFinite(seconds) ? ` Next look in ${seconds} s.` : " Looking now.";
   };
 
   const showTrouble = (kind, until) => {
@@ -221,16 +238,15 @@ const main = async () => {
         el("p", {}, "Start it with ", el("code", {}, "docker compose up -d"), ". The relay goes on by itself when it's back."),
       );
     }
-    const left = el("span", { "aria-hidden": "true" });
-    const again = el("button", { type: "button" }, "Try now");
-    again.addEventListener("click", () => relay.retry());
-    const tick = () => (left.textContent = ` Next try in ${Math.max(Math.ceil((until - Date.now()) / 1000), 0)} s.`);
-    tick();
-    countdown = setInterval(tick, 1000);
+    lookAt = until;
+    showNextLook();
+    countdown = setInterval(showNextLook, 1000);
+    // Only the countdown changes while it lasts, so the button keeps its focus.
+    if (lookAgain.isConnected) return;
     showNotice(
       el("strong", {}, "No language is answering."),
-      el("p", {}, el("code", {}, "docker compose ps"), " shows which containers are running.", left),
-      again,
+      el("p", {}, el("code", {}, "docker compose ps"), " shows which containers are running.", nextLook),
+      lookAgain,
     );
   };
 
@@ -267,8 +283,17 @@ const main = async () => {
     },
     down: (service, reason, until) => {
       records.addFailure(service.id);
-      logLine("bad", el("span", {}, "💀 ", langButton(service.id), ` sits out ${Math.round((until - Date.now()) / 1000)} s: ${reason}`));
+      const rest = Math.round((until - Date.now()) / 1000);
+      const what = relay.standing(service) === "absent" ? " isn't running" : ` sits out ${rest} s: ${reason}`;
+      logLine("bad", el("span", {}, "💀 ", langButton(service.id), what));
       board.update(service.id);
+      showTeam();
+    },
+    rollCall: ({ gone, back }) => {
+      if (gone.length) logLine("bad", el("span", {}, "💀 ", ...listOf(gone), gone.length === 1 ? " isn't running" : " aren't running"));
+      if (back.length) logLine("start", el("span", {}, "👋 ", ...listOf(back), back.length === 1 ? " joins" : " join"));
+      [...gone, ...back].forEach(({ id }) => board.update(id));
+      showTeam();
     },
     finish: (chain) => {
       logFinish(chain);
@@ -389,13 +414,19 @@ const main = async () => {
     });
     return chip;
   });
+  const team = () => (only.checked ? services.filter((service) => service.tier === tier) : services);
+  // How many really take part, which is fewer when containers are stopped.
+  const showTeam = () => {
+    const count = team().filter((service) => relay.standing(service) !== "absent").length;
+    const languages = `${count} ${count === 1 ? "language" : "languages"}${only.checked ? ` (${tier})` : ""}`;
+    $("language-count").textContent = count === 1 ? `${languages} hands` : `${languages} pass`;
+  };
   const applyTeam = () => {
     if (!tier) only.checked = false;
     $("only-label").hidden = !tier;
-    $("only-text").textContent = `Let only these run the relay`;
-    const team = only.checked ? services.filter((service) => service.tier === tier) : services;
-    relay.team = team;
-    $("language-count").textContent = only.checked ? `${team.length} languages (${tier}) pass` : `${services.length} languages pass`;
+    $("only-text").textContent = "Let only these run the relay";
+    relay.team = team();
+    showTeam();
   };
   $("tiers").replaceChildren(...chips);
   only.addEventListener("change", applyTeam);

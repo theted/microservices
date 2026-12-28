@@ -1,19 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { step } from "../web/collatz.js";
-import { askGateway, createRelay, PAUSE_BETWEEN_CHAINS_MS } from "../web/relay.js";
+import { askGateway, callGateway, createRelay, PAUSE_BETWEEN_CHAINS_MS } from "../web/relay.js";
 import { createClock } from "./clock.mjs";
 
 const SERVICES = ["ada", "bash", "cobol"].map((id) => ({ id, name: id }));
 const right = async (service, n) => ({ answer: step(n), ms: 1 });
 
 // A relay on a fake clock that writes down everything it reports.
-const setUp = ({ ask = right, services = SERVICES } = {}) => {
+const setUp = ({ ask = right, call = async () => true, services = SERVICES } = {}) => {
   const clock = createClock();
   const events = [];
   const asked = [];
   const note = (name) => (...args) => events.push([name, ...args]);
-  const on = Object.fromEntries(["start", "asking", "hop", "finish", "down", "trouble"].map((name) => [name, note(name)]));
+  const on = Object.fromEntries(["start", "asking", "hop", "finish", "down", "trouble", "rollCall"].map((name) => [name, note(name)]));
   let turn = 0;
   const relay = createRelay({
     services,
@@ -21,6 +21,7 @@ const setUp = ({ ask = right, services = SERVICES } = {}) => {
     now: clock.now,
     wait: clock.wait,
     random: () => (turn = (turn + 0.37) % 1),
+    call,
     ask: (service, n, signal) => (asked.push([service.id, n]), ask(service, n, signal)),
   });
   relay.delay = 100;
@@ -108,6 +109,57 @@ test("with every language down it says so once per try, and doesn't spin", async
   assert.equal(events.findLast(([name]) => name === "trouble")[1], null);
 });
 
+test("languages that aren't running are left out, and join when they start", async () => {
+  const running = new Set(["ada"]);
+  const isUp = ({ id }) => running.has(id);
+  const { clock, relay, events, asked } = setUp({
+    call: async (service) => isUp(service),
+    ask: async (service, n) => (isUp(service) ? right(service, n) : { error: "not running", absent: true }),
+  });
+  relay.resume(6171);
+  relay.run();
+  await clock.pass(10_000);
+  assert.ok(relay.chain.hops.length > 90, `${relay.chain.hops.length} hops`);
+  assert.ok(asked.filter(([id]) => id !== "ada").length <= 1); // at most one, before the roll call was in
+  assert.deepEqual(SERVICES.map(relay.standing), ["ready", "absent", "absent"]);
+  running.add("cobol");
+  await clock.pass(25_000);
+  assert.deepEqual(SERVICES.map(relay.standing), ["ready", "absent", "ready"]);
+  assert.ok(relay.chain.hops.some((hop) => hop.id === "cobol"));
+  const { gone, back } = events.findLast(([name]) => name === "rollCall")[1];
+  assert.deepEqual([gone, back.map(({ id }) => id)], [[], ["cobol"]]);
+});
+
+test("with no container running it waits for one instead of asking around", async () => {
+  let up = false;
+  const { clock, relay, events, asked, count } = setUp({
+    call: async () => up,
+    ask: async (service, n) => (up ? right(service, n) : { error: "not running", absent: true }),
+  });
+  relay.resume(27);
+  relay.run();
+  await clock.pass(60_000);
+  assert.ok(asked.length <= 1, `asked ${asked.length} times`);
+  const [, kind, until] = events.findLast(([name]) => name === "trouble");
+  assert.equal(kind, "stranded");
+  assert.ok(until > clock.now() && until <= clock.now() + 20_000);
+  up = true;
+  relay.retry();
+  await clock.pass(1000);
+  assert.ok(count("hop") > 0);
+  assert.equal(events.findLast(([name]) => name === "trouble")[1], null);
+});
+
+test("the roll call tells running from stopped, and doesn't guess", async () => {
+  const says = (status) =>
+    callGateway(SERVICES[0], async (url, { method }) => {
+      assert.deepEqual([method, url], ["HEAD", "/svc/ada/"]);
+      return new Response(null, { status });
+    });
+  assert.deepEqual(await Promise.all([204, 400, 502, 504].map(says)), [true, true, false, null]);
+  assert.equal(await callGateway(SERVICES[0], async () => Promise.reject(new TypeError("offline"))), null);
+});
+
 test("a gateway that doesn't answer is nobody's fault, and the relay picks up when it's back", async () => {
   let up = false;
   const { clock, relay, events, count } = setUp({
@@ -174,9 +226,9 @@ test("what the gateway says is turned into an answer, a failure or an outage", a
   const ask = (fetch) => askGateway(ada, 27, undefined, fetch);
   assert.deepEqual(await ask(reply("? 82", { headers: { "Server-Timing": "run;dur=1.25" } })), { answer: 82, ms: 1.25 });
   assert.deepEqual(await ask(reply("I LET HIM GO")), { error: "it didn't answer with a number" });
-  assert.deepEqual(await ask(reply("", { status: 502 })), { error: "its container isn't running" });
-  assert.deepEqual(await ask(reply("", { status: 500 })), { error: "its program failed" });
-  assert.deepEqual(await ask(reply("", { status: 504 })), { error: "it took too long" });
+  assert.deepEqual(await ask(reply("", { status: 502 })), { error: "its container isn't running", absent: true });
+  assert.deepEqual(await ask(reply("", { status: 500 })), { error: "its program failed", absent: false });
+  assert.deepEqual(await ask(reply("", { status: 504 })), { error: "it took too long", absent: false });
   assert.deepEqual(await ask(async () => Promise.reject(new TypeError("Failed to fetch"))), { offline: true });
   const broken = new Response(new ReadableStream({ pull: (stream) => stream.error(new TypeError("network error")) }));
   assert.deepEqual(await ask(async () => broken), { error: "the connection broke" });

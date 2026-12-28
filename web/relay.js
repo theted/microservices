@@ -10,6 +10,8 @@ export const PAUSE_BETWEEN_CHAINS_MS = 2500;
 const RETRY_DOWN_AFTER_MS = 20_000; // doubles with every failure in a row…
 const RETRY_DOWN_AT_MOST_MS = 320_000; // …up to this
 const RETRY_GATEWAY_AFTER_MS = 2000;
+const ROLL_CALL_EVERY_MS = 20_000;
+const CALLED_AT_ONCE = 4; // browsers open six connections; leave some for the relay
 
 // Resolves after `ms`, or as soon as the signal aborts. Never rejects.
 const waitFor = (ms, signal) =>
@@ -44,7 +46,7 @@ export const askGateway = async (service, n, signal, fetch = globalThis.fetch) =
   } catch {
     return timeout.aborted ? tooLong : { error: "the connection broke" };
   }
-  if (!response.ok) return { error: REASONS[response.status] ?? `HTTP ${response.status}` };
+  if (!response.ok) return { error: REASONS[response.status] ?? `HTTP ${response.status}`, absent: response.status === 502 };
   const digits = body.match(/-?\d+/g)?.at(-1);
   if (digits === undefined) return { error: "it didn't answer with a number" };
   // The runner times the program itself, so HTTP and the gateway don't count.
@@ -52,8 +54,22 @@ export const askGateway = async (service, n, signal, fetch = globalThis.fetch) =
   return { answer: Number(digits), ms: run ? Number(run[1]) : performance.now() - started };
 };
 
-export const createRelay = ({ services, on, ask = askGateway, random = Math.random, now = Date.now, wait = waitFor }) => {
+// Is this language's container running? The runner answers HEAD without running
+// anything, so asking costs next to nothing. (One built before it knew HEAD says
+// 400, which is an answer too.) Null when there's no telling.
+export const callGateway = async (service, fetch = globalThis.fetch) => {
+  try {
+    const { status } = await fetch(`/svc/${service.id}/`, { method: "HEAD", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+    return status === 502 ? false : status === 504 ? null : true;
+  } catch {
+    return null;
+  }
+};
+
+export const createRelay = ({ services, on, ask = askGateway, call = callGateway, random = Math.random, now = Date.now, wait = waitFor }) => {
   const bench = new Map(); // id -> { until, strikes } for languages that failed
+  const absent = new Set(); // ids of languages whose container isn't running
+  let nextRollCall = Infinity;
   let team = services;
   let chain = null; // { seed, hops: [{ from, n, id, ms, claimed? }], finished, request }
   let lastId = null;
@@ -64,6 +80,7 @@ export const createRelay = ({ services, on, ask = askGateway, random = Math.rand
   let holdUntil = -Infinity; // a longer break than the delay: after a chain or a failure
   let trouble = null; // null, "offline" or "stranded"
   let nap = new AbortController();
+  let callNap = new AbortController();
 
   // Something changed: end the current wait and look again.
   const wake = () => {
@@ -75,7 +92,8 @@ export const createRelay = ({ services, on, ask = askGateway, random = Math.rand
   const current = () => chain.hops.at(-1)?.n ?? chain.seed;
   const randomSeed = () => 1 + Math.floor(random() * MAX_SEED);
   const readyAt = () => Math.max(lastHopAt + delay, holdUntil);
-  const benchedUntil = (service) => bench.get(service.id)?.until ?? 0;
+  const benchedUntil = (service) => (absent.has(service.id) ? nextRollCall : (bench.get(service.id)?.until ?? 0));
+  const isReady = (service) => !absent.has(service.id) && benchedUntil(service) <= now();
 
   const setTrouble = (kind, until) => {
     if (kind === trouble && kind !== "stranded") return; // the next try moves, so say it again
@@ -101,7 +119,7 @@ export const createRelay = ({ services, on, ask = askGateway, random = Math.rand
   };
 
   const pick = () => {
-    const up = team.filter((service) => benchedUntil(service) <= now());
+    const up = team.filter(isReady);
     const fresh = up.filter((service) => service.id !== lastId);
     const pool = fresh.length ? fresh : up;
     return pool[Math.floor(random() * pool.length)];
@@ -114,12 +132,43 @@ export const createRelay = ({ services, on, ask = askGateway, random = Math.rand
     on.down?.(service, reason, now() + pause);
   };
 
+  // Finds out who is there: everybody at first, later whoever was missing.
+  const rollCall = async (called) => {
+    const [gone, back] = [[], []];
+    const queue = [...called];
+    const caller = async () => {
+      for (let service = queue.shift(); service; service = queue.shift()) {
+        const present = await call(service);
+        if (present === false && !absent.has(service.id)) {
+          absent.add(service.id);
+          gone.push(service);
+        } else if (present && absent.delete(service.id)) {
+          bench.delete(service.id);
+          back.push(service);
+          wake();
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: CALLED_AT_ONCE }, caller));
+    if (gone.length || back.length) on.rollCall?.({ gone, back });
+  };
+  const keepCalling = async () => {
+    await rollCall(services);
+    for (;;) {
+      nextRollCall = now() + ROLL_CALL_EVERY_MS;
+      wake(); // whoever waits for the roll call now knows when it is
+      await wait(ROLL_CALL_EVERY_MS, callNap.signal);
+      nextRollCall = Infinity; // it's on now
+      await rollCall(services.filter(({ id }) => absent.has(id)));
+    }
+  };
+
   const hop = async () => {
     const service = pick();
     if (!service) {
       const until = Math.min(...team.map(benchedUntil));
       setTrouble("stranded", until);
-      return sleep(until - now());
+      return sleep(Math.max(until - now(), 100));
     }
 
     const running = chain;
@@ -135,6 +184,7 @@ export const createRelay = ({ services, on, ask = askGateway, random = Math.rand
     }
     if (result.error) {
       if (trouble === "offline") setTrouble(null);
+      if (result.absent) absent.add(service.id);
       sitOut(service, result.error);
       holdUntil = now() + 150;
       return;
@@ -153,6 +203,7 @@ export const createRelay = ({ services, on, ask = askGateway, random = Math.rand
   };
 
   const run = async () => {
+    keepCalling();
     for (;;) {
       if (paused && steps === 0) {
         await sleep(Infinity);
@@ -206,12 +257,14 @@ export const createRelay = ({ services, on, ask = askGateway, random = Math.rand
       if (trouble === "stranded") setTrouble(null);
       wake();
     },
-    benchedUntil: (id) => bench.get(id)?.until ?? 0,
-    // Forget who failed and ask everyone again right away.
+    // "ready", "resting" after a failure, or "absent".
+    standing: (service) => (absent.has(service.id) ? "absent" : isReady(service) ? "ready" : "resting"),
+    // Forget who failed and look again right away.
     retry: () => {
       bench.clear();
-      setTrouble(null);
       wake();
+      callNap.abort();
+      callNap = new AbortController();
     },
   };
 };

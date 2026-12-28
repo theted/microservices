@@ -811,10 +811,6 @@ code {
   color: var(--ink-2);
 }
 
-.board .down th::after {
-  content: " sits out";
-}
-
 .scale-row {
   position: relative;
   height: 18px;

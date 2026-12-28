@@ -31,7 +31,9 @@ export const drawRuns = (node, { hops, total, min, max, last }) => {
 
 export const average = ({ hops, total }) => (hops ? total / hops : Infinity);
 
-export const createBoard = ({ services, language, benchedUntil }) => {
+const STANDING = { ready: "", resting: " sits out", absent: " isn't running" };
+
+export const createBoard = ({ services, language, standing }) => {
   const body = $("board");
   const tiers = [...new Set(services.map((service) => service.tier))];
   let sort = { key: "average", down: false };
@@ -47,10 +49,11 @@ export const createBoard = ({ services, language, benchedUntil }) => {
     };
     const strip = svg("svg", { class: "strip", viewBox: "0 0 100 20", preserveAspectRatio: "none", "aria-hidden": "true" });
     const name = el("button", { type: "button", class: "lang", "data-source": service.id }, service.name);
+    const state = el("span", { class: "standing" });
     const row = el(
       "tr",
       {},
-      el("th", { scope: "row" }, name),
+      el("th", { scope: "row" }, name, state),
       el("td", { class: "num year" }, String(service.year)),
       el("td", { class: "tier" }, service.tier),
       cells.hops,
@@ -59,7 +62,7 @@ export const createBoard = ({ services, language, benchedUntil }) => {
       cells.failures,
       cells.lies,
     );
-    return { service, row, cells, strip };
+    return { service, row, state, cells, strip };
   });
   const byId = new Map(rows.map((entry) => [entry.service.id, entry]));
 
@@ -74,16 +77,17 @@ export const createBoard = ({ services, language, benchedUntil }) => {
   };
 
   const update = (id) => {
-    const { row, cells, strip } = byId.get(id);
+    const { service, row, state, cells, strip } = byId.get(id);
     const kept = language(id);
-    const down = benchedUntil(id) > Date.now();
+    const now = standing(service);
     cells.hops.textContent = format(kept.hops);
     cells.average.textContent = kept.hops ? formatMs(average(kept)) : "–";
-    cells.failures.textContent = down ? `${format(kept.failures)} now` : format(kept.failures);
+    cells.failures.textContent = format(kept.failures);
     cells.lies.textContent = format(kept.lies);
     cells.failures.classList.toggle("none", kept.failures === 0);
     cells.lies.classList.toggle("none", kept.lies === 0);
-    row.classList.toggle("down", down);
+    state.textContent = STANDING[now];
+    row.classList.toggle("down", now !== "ready");
     drawRuns(strip, kept);
   };
 

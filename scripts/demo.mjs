@@ -31,8 +31,9 @@ const listed = (text, id) => text === "all" || text.split(",").includes(id);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // Made-up but believable milliseconds for one run on an idle machine.
-const TYPICAL_MS = Object.fromEntries(
-  `go 0.9 python 14 php 16 csharp 45 typescript 12 javascript 38 rust 0.7 java 36 kotlin 38 c 0.6
+const TYPICAL_MS = new Map(
+  Array.from(
+    `go 0.9 python 14 php 16 csharp 45 typescript 12 javascript 38 rust 0.7 java 36 kotlin 38 c 0.6
   cpp 0.8 ruby 52 perl 3 bash 2 lua 1.2 swift 3 zig 0.6 dart 2.2 julia 170 r 95 elixir 230 erlang 150
   ocaml 0.9 fsharp 60 powershell 260 nim 0.7 crystal 1.4 d 1 tcl 3 objc 1.6 arnoldc 34 lolcode 1.1
   shakespeare 1.8 brainfuck 1 befunge 1.2 whitespace 42 intercal 8 rockstar 22 emojicode 1.5 piet 3
@@ -41,10 +42,9 @@ const TYPICAL_MS = Object.fromEntries(
   jq 3.2 sed 1.4 postscript 41 vim 13 spreadsheet 110 nix 31 opentofu 62 m4 1 typst 26 gnuplot 15
   maxima 88 ansible 370 prolog 24 apl 14 asm 0.5 haskell 1.5 wat 9 raku 97 uiua 11 lean 3.4 sml 5.5
   riscv 2.8 j 7 k 1.6 factor 61 elisp 33 guile 15 babashka 13 racket 90 commonlisp 72 janet 2 hy 64
-  fennel 3 picolisp 2.6`
-    .trim()
-    .split(/\s+/)
-    .reduce((pairs, word, i) => (i % 2 ? pairs.at(-1).push(Number(word)) : pairs.push([word]), pairs), []),
+  fennel 3 picolisp 2.6`.matchAll(/(\S+) ([\d.]+)/g),
+    ([, id, ms]) => [id, Number(ms)],
+  ),
 );
 
 // A number in [0, 1) that depends only on the words given (FNV-1a, then a final
@@ -57,14 +57,15 @@ const chance = (...words) => {
   return ((hash ^ (hash >>> 16)) >>> 0) / 2 ** 32;
 };
 
-const answer = async (id, query, response) => {
-  if (listed(options.down, id) || !(id in TYPICAL_MS)) return send(response, 502, "text/html", "<h1>502 Bad Gateway</h1>");
+const answer = async (id, method, query, response) => {
+  if (listed(options.down, id) || !TYPICAL_MS.has(id)) return send(response, 502, "text/html", "<h1>502 Bad Gateway</h1>");
+  if (method === "HEAD") return send(response, 204, "text/plain", "");
   if (!/^[0-9]{1,10}$/.test(query) || Number(query) === 0) {
     return send(response, 400, "text/plain", "need ?n=<positive integer>\n");
   }
   const n = Number(query);
   const wobble = 0.8 + 0.5 * chance("ms", id, n) + (chance("hiccup", id, n) > 0.97 ? 2 : 0);
-  const ms = listed(options.slow, id) ? 5000 : TYPICAL_MS[id] * wobble;
+  const ms = listed(options.slow, id) ? 5000 : TYPICAL_MS.get(id) * wobble;
   await sleep(ms);
   if (!options.calm && chance("crash", id, n) < 1 / 90) return send(response, 500, "text/plain", "the program failed: exit status 1\n");
   const right = n % 2 ? 3 * n + 1 : n / 2;
@@ -119,7 +120,7 @@ const server = createServer(async (request, response) => {
     const url = new URL(request.url, "http://demo");
     const path = decodeURIComponent(url.pathname);
     const service = path.match(/^\/svc\/([a-z0-9-]+)\/$/);
-    if (service) return await answer(service[1], url.searchParams.get("n") ?? "", response);
+    if (service) return await answer(service[1], request.method, url.searchParams.get("n") ?? "", response);
     if (path.startsWith("/src/")) return await serveSource(response, path.slice(5));
     const file = inside(join(ROOT, "web"), path.endsWith("/") ? `${path}index.html` : path);
     if (!file) return send(response, 404, "text/plain", "not found\n");
