@@ -3,110 +3,168 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="95 programming languages pass one number around, each computing one Collatz step." />
     <title>Hailstone Relay</title>
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="preload" href="fonts/routed-gothic.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="style.css" />
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js" defer></script>
-    <script src="app.js" defer></script>
+    <script src="app.js" type="module"></script>
   </head>
   <body>
-    <header class="top">
-      <div>
+    <header class="masthead">
+      <div class="intro">
         <h1>Hailstone Relay</h1>
-        <p class="lede">
-          <span id="language-count">A pile of</span> languages pass one number around.
-          Each halves it if it's even and makes it 3n + 1 if it's odd, until it falls to 1.
-          Click any language to read its code.
+        <p>
+          <span id="language-count">95 languages pass</span> one number around, up and down like a hailstone in a storm:
+          halved if it's even, 3n + 1 if it's odd. Every number ever tried came down to 1. Nobody has proved that they
+          all do.
         </p>
+        <p class="demo-note">This is the demo: one small script does the sums and makes up the run times.</p>
       </div>
+
       <div class="controls">
-        <button id="toggle" type="button">Pause</button>
-        <button id="reseed" type="button">New seed</button>
-        <label class="delay">
-          Delay
-          <input id="delay" type="range" min="0" max="1500" step="50" value="400" />
-          <output id="delay-out" for="delay">400 ms</output>
-        </label>
+        <form id="seed-form" class="group" novalidate>
+          <label for="seed">Seed</label>
+          <input id="seed" type="text" inputmode="numeric" autocomplete="off" maxlength="7" aria-describedby="seed-help" />
+          <button type="submit">Start</button>
+          <button id="reseed" type="button">Random</button>
+          <button id="copy-link" type="button">Copy link</button>
+        </form>
+        <div class="group">
+          <button id="toggle" type="button">Pause</button>
+          <button id="step" type="button">One step</button>
+          <label class="delay">
+            Delay
+            <input id="delay" type="range" min="0" max="1500" step="50" value="400" />
+            <output id="delay-out" for="delay">400 ms</output>
+          </label>
+        </div>
+        <p id="seed-help" class="help" role="status"></p>
       </div>
     </header>
 
     <main>
-      <section class="tiles" aria-label="Current chain">
-        <div class="tile">
-          <span class="label">Current</span>
-          <span class="value" id="current">–</span>
-          <span class="sub" id="last-hop">&nbsp;</span>
-        </div>
-        <div class="tile">
-          <span class="label">Seed</span>
-          <span class="value" id="seed">–</span>
-          <span class="sub" id="steps">&nbsp;</span>
-        </div>
-        <div class="tile">
-          <span class="label">Peak</span>
-          <span class="value" id="peak">–</span>
-          <span class="sub" id="peak-by">&nbsp;</span>
-        </div>
-        <div class="tile">
-          <span class="label">Chains finished</span>
-          <span class="value" id="chains">0</span>
-          <span class="sub" id="longest">&nbsp;</span>
-        </div>
-      </section>
+      <nav class="famous" aria-label="Famous seeds"><ul id="famous"></ul></nav>
 
-      <section class="card">
-        <h2>This chain</h2>
-        <div class="chart" id="chart">
-          <svg id="plot" tabindex="0" role="img" aria-label="Hailstone chart of the current chain. Use the arrow keys to step through it."></svg>
+      <section class="sky" id="sky" aria-label="This chain">
+        <ul class="key" aria-label="Key">
+          <li>
+            <svg class="front" viewBox="0 0 34 18" aria-hidden="true"><path class="rise" d="M3 17L31 1" /><path class="warm" d="M12 12A6 6 0 0 0 22 6Z" /></svg>
+            Odd: 3n + 1
+          </li>
+          <li>
+            <svg class="front" viewBox="0 0 34 18" aria-hidden="true"><path class="fall" d="M3 1L31 17" /><path class="cold" d="M12 6L22 3L22 12Z" /></svg>
+            Even: n ÷ 2
+          </li>
+          <li>
+            <svg class="front" viewBox="0 0 34 18" aria-hidden="true"><path class="halving" d="M3 1L31 17" /></svg>
+            Only halving
+          </li>
+        </ul>
+        <div class="chart">
+          <svg
+            id="plot"
+            tabindex="0"
+            role="slider"
+            aria-label="Chart of this chain. Arrow keys step through it, Enter opens the language, Space pauses."
+            aria-valuemin="0"
+            aria-valuemax="0"
+            aria-valuenow="0"
+          ></svg>
+          <canvas id="stone" class="stone" aria-hidden="true"></canvas>
+          <div class="readout" id="readout">
+            <output id="current" for="seed">–</output>
+            <p id="last-hop"></p>
+          </div>
           <div class="tooltip" id="tooltip" hidden></div>
         </div>
+        <div class="notice" id="notice" role="alert" hidden></div>
       </section>
 
-      <div class="split">
-        <section class="card">
-          <h2>Relay log</h2>
-          <ol class="log" id="log"></ol>
-        </section>
-        <section class="card">
-          <div class="card-head">
-            <h2>Leaderboard</h2>
-            <input id="filter" type="search" placeholder="Filter languages" aria-label="Filter languages" />
+      <section class="ground" aria-labelledby="ground-title">
+        <h2 id="ground-title" class="visually-hidden">Chains that came down</h2>
+        <p id="records"></p>
+        <ol id="stones" class="stones"></ol>
+      </section>
+
+      <div class="columns">
+        <div class="side">
+          <section>
+            <h2>Relay log</h2>
+            <ol class="log" id="log" tabindex="0" aria-label="Relay log, newest first"></ol>
+          </section>
+          <section class="tree-section">
+            <h2>Where the chains meet</h2>
+            <p class="note" id="tree-note"></p>
+            <div class="tree"><canvas id="tree" role="img" aria-label="Every finished chain as one tree, growing from 1"></canvas></div>
+          </section>
+        </div>
+
+        <section class="languages">
+          <div class="languages-head">
+            <h2>The languages</h2>
+            <input id="filter" type="search" placeholder="Find a language" aria-label="Find a language" />
           </div>
+          <div class="tiers" id="tiers" role="group" aria-label="Kind of language"></div>
+          <label class="only" id="only-label" hidden><input id="only" type="checkbox" /> <span id="only-text"></span></label>
           <p class="note">
-            Avg is how long a language takes to run its program once (start, read n, compute,
-            print), timed by the same runner for every language.
+            The time is what it takes to run the program once: start, read n, compute, print. The same small server
+            times them all. Choose a language to read its code.
           </p>
-          <div class="table-wrap">
-            <table class="board">
-              <thead>
-                <tr>
-                  <th scope="col">Language</th>
-                  <th scope="col" class="tier">Tier</th>
-                  <th scope="col" class="num">Hops</th>
-                  <th scope="col" class="num" title="Average time to run the program once">Avg</th>
-                  <th scope="col" class="num" title="Times it was down">💀</th>
-                  <th scope="col" class="num" title="Wrong answers">🚨</th>
-                </tr>
-              </thead>
-              <tbody id="board"></tbody>
-            </table>
-          </div>
+          <table class="board">
+            <thead>
+              <tr>
+                <th scope="col"><button type="button" data-sort="name">Language</button></th>
+                <th scope="col" class="num year"><button type="button" data-sort="year">Year</button></th>
+                <th scope="col" class="tier"><button type="button" data-sort="tier">Kind</button></th>
+                <th scope="col" class="num hops"><button type="button" data-sort="hops">Hops</button></th>
+                <th scope="col" class="runs-cell" id="runs-head"><span class="visually-hidden">Run times</span></th>
+                <th scope="col" class="num"><button type="button" data-sort="average">Average</button></th>
+                <th scope="col" class="num few">
+                  <button type="button" data-sort="failures" aria-label="Failures" title="Failures">💀</button>
+                </th>
+                <th scope="col" class="num few">
+                  <button type="button" data-sort="lies" aria-label="Wrong answers" title="Wrong answers">🚨</button>
+                </th>
+              </tr>
+            </thead>
+            <tbody id="board"></tbody>
+          </table>
+          <p id="board-empty" hidden>No language matches. Clear the search, or choose another kind.</p>
+          <button id="forget" type="button" class="quiet">Forget this browser's records</button>
         </section>
       </div>
     </main>
 
+    <p id="live" class="visually-hidden" role="status"></p>
+
     <dialog id="source" aria-labelledby="source-title">
-      <div class="source-panel">
-        <div class="source-head">
+      <div class="card">
+        <header class="card-head">
           <div>
             <h2 id="source-title"></h2>
             <p id="source-meta"></p>
+            <p id="source-blurb"></p>
           </div>
-          <form method="dialog">
-            <button type="submit">Close</button>
+          <div class="card-nav">
+            <button id="source-previous" type="button">Previous</button>
+            <button id="source-next" type="button">Next</button>
+            <button id="source-close" type="button">Close</button>
+          </div>
+        </header>
+        <div class="card-runs">
+          <svg id="source-runs" class="strip" viewBox="0 0 100 20" preserveAspectRatio="none" aria-hidden="true"></svg>
+          <div class="scale-row" id="source-scale"></div>
+          <p id="source-times"></p>
+          <form id="ask" novalidate>
+            <label for="ask-n">Hand it a number</label>
+            <input id="ask-n" type="text" inputmode="numeric" autocomplete="off" maxlength="13" value="27" />
+            <button type="submit">Ask</button>
+            <output id="ask-answer" for="ask-n"></output>
           </form>
         </div>
         <div class="tabs" id="source-tabs" role="tablist" aria-label="Files"></div>
-        <div class="source-body" id="source-body">
+        <div class="source-body" id="source-body" role="tabpanel" tabindex="0" aria-label="Code">
           <pre class="gutter" id="source-gutter" aria-hidden="true"></pre>
           <pre class="code"><code id="source-code"></code></pre>
         </div>
