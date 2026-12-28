@@ -4,7 +4,9 @@ A deliberately over-engineered microservice setup. Ninety-five languages, each i
 
 Nobody has proven that every starting number reaches 1. So this is an unsolved conjecture, spread over COBOL, INTERCAL, a spreadsheet, an Ansible playbook and a picture.
 
-![The Hailstone Relay web client mid-run: the current number, seed and peak, a hailstone chart of the chain so far, the relay log of which language made each hop, and the leaderboard of run times](docs/screenshot.png)
+![The Hailstone Relay web client mid-run: seed 27 climbs to 9,232 and starts to fall, drawn in red and blue on chart paper ruled with green slanted lines. The current number rides the line on a cut hailstone. Finished stones lie on the ground below, above the relay log and the table of languages](docs/screenshot.png)
+
+*The picture shows the demo, so its run times are made up.*
 
 ## Why?
 
@@ -18,9 +20,25 @@ open http://localhost:8080
 scripts/smoke.sh               # asks every language a few questions and checks the answers
 ```
 
-The client draws the current chain as a hailstone chart, logs every hop, and keeps a leaderboard. **Click any language** to read its code: in the leaderboard, in the log, or as a dot on the chart.
+To see the client without Docker, run the demo. It needs only Node, does the sums itself and makes up the run times:
 
-The client also referees: it checks every answer itself. A wrong answer shows up as "🚨 Forth lied!" and the relay carries on with the right number. A service that is down gets a 💀 and is retried 20 seconds later.
+```sh
+node scripts/demo.mjs                 # http://127.0.0.1:8090; its first lines list the ways to break it
+```
+
+You don't need all 95 either: `docker compose up --build -d gateway cobol piet lua` runs a relay of three. The page takes a roll call, leaves out who isn't running, and lets them join when they start.
+
+## What you see
+
+- **The chart** is drawn on "hailstone paper". Its height is the number on a log scale, so halving always falls at one angle and tripling climbs at another, and the paper is ruled with exactly those lines. A green falling line is a number that only ever halves: it lands on the step printed below it. Near the ground the chain bends away from the ruling. That is the + 1, the part that makes the conjecture hard.
+- **Rises and falls** carry the symbols of a weather map: a warm front for 3n + 1, a cold front for n ÷ 2.
+- **The hailstone** grows a layer with every hop, as real ones do on each trip through the cloud: cloudy for a rise, clear for a fall, thicker when the language was slow. When the chain reaches 1, its stone lands on the ground with the earlier ones.
+- **Where the chains meet** is every finished chain drawn upwards from 1. Chains that reach the same number share the rest of the way, so together they grow into a tree.
+- **Any language's name** opens its card: its year, how fast it runs here and among the others, a box to hand it a number, and its code. `#cobol` in the address opens it directly.
+
+Pick a seed, or one of the famous ones, and copy a link to it (`?seed=27`). Pause, and go one step at a time. Choose a kind of language and let only those run, for a relay of nothing but Lisps. On the chart, the arrow keys step through the chain, Enter opens the language and Space pauses. Finished chains, stones and run times stay in your browser, and a reload picks the chain up where it was.
+
+The client also referees: it checks every answer itself. A wrong answer shows up as "🚨 Forth lied!" and the relay carries on with the right number. A language that fails gets a 💀 and sits out for 20 seconds, then 40, and so on up to about five minutes, until it answers again.
 
 Seeds stay below 10,000. The largest value any of them reaches is 27,114,424 (seed 9663), so the languages limited to 32-bit integers can keep up.
 
@@ -28,7 +46,7 @@ Seeds stay below 10,000. The largest value any of them reaches is 27,114,424 (se
 
 Each language folder holds a single small program that reads n from stdin and prints the next number. That program is the whole point, and it's what the viewer opens on. None of the languages know about HTTP.
 
-The HTTP part is `runner/`, about 60 lines of Go and the only web server in the project. Every language image copies the same runner binary, which listens on :8000 and runs that language's program once per request. Because everyone is served and timed the same way, the leaderboard compares languages rather than web servers. The time it shows is the time it takes to run the program once: start up, read n, compute, print. That is why the leaderboard looks the way it does. Roughly, on an idle machine:
+The HTTP part is `runner/`, one small Go file and the only web server in the project. Every language image copies the same runner binary, which listens on :8000 and runs that language's program once per request. Because everyone is served and timed the same way, the leaderboard compares languages rather than web servers. The time it shows is the time it takes to run the program once: start up, read n, compute, print. That is why the leaderboard looks the way it does. Roughly, on an idle machine:
 - Compiled programs (Pascal, assembly, C, Fortran) finish in under a millisecond, with ALGOL 60 from 1960 and an emulated 6502 right behind them.
 - Scripting languages take 5–100 ms, and the JVM languages 30–40.
 - The tail is the funny part. A LibreOffice spreadsheet (about 110 ms) beats Julia, Erlang, Elixir and PowerShell. Last of all is an Ansible playbook, at about 370 ms.
@@ -43,8 +61,8 @@ browser ──▶ gateway (nginx, 127.0.0.1:8080)
 ```
 
 - **Contract:** the program gets n on stdin, and in `$N` for languages that would rather not read stdin (Forth, TeX, Nix…). **The last integer it prints is the answer.** A C64 that prints `? 82` is fine, and so is INTERCAL's helper script, which turns Roman numerals back into digits.
-- **Runner:** validates `?n=` (junk gets a 400), runs `$STEP_CMD` through `sh -c`, and returns the answer. It reports how long the program took in a `Server-Timing` header, which the client uses for the leaderboard.
-- **Gateway:** `gateway/nginx.conf` resolves `<id>` through Docker's DNS on every request. A new language needs no gateway change, and a stopped one is a 502 instead of a gateway that refuses to start.
+- **Runner:** validates `?n=` (junk gets a 400), runs `$STEP_CMD` through `sh -c`, and returns the answer. It reports how long the program took in a `Server-Timing` header, which the client uses for the leaderboard. A program that takes over 10 seconds (`STEP_TIMEOUT`) is a 504, one that crashes or prints more than 1 MB is a 500, and nothing it started is left running. `HEAD` answers 204 without running anything: that is the roll call.
+- **Gateway:** `gateway/nginx.conf` resolves `<id>` through Docker's DNS on every request. A new language needs no gateway change, and a stopped one is a 502 instead of a gateway that refuses to start. The page loads nothing from anywhere else.
 - **Sharing the runner:** compose builds it as a service that never starts (`scale: 0`), and each language's build gets it as an extra build context: `COPY --from=runner /runner /usr/local/bin/runner`.
 
 ## The languages
@@ -95,8 +113,18 @@ The commit before this layout (d4bb8a2) has the earlier version, where most lang
    ```
 
 2. Add it to `docker-compose.yml`: `<id>: { build: { context: ./services/<id>, <<: *language } }`.
-3. Add it to `web/services.json`: id, name, tier, the program's file name as `source`, a highlight.js language in `hl` if there is one, and a one-line blurb.
+3. Add it to `web/services.json`: id, name, tier, the `year` it first appeared, the program's file name as `source`, a highlight.js language in `hl` if there is one, and a one-line blurb. If no other language uses that `hl` yet, copy its grammar from the `es/languages` folder of the [@highlightjs/cdn-assets](https://www.npmjs.com/package/@highlightjs/cdn-assets) package into `web/vendor/highlight/languages/`.
 4. `docker compose up -d --build <id> && scripts/smoke.sh`
+
+## Tests
+
+```sh
+node --test                    # the relay, the arithmetic and the records, on a fake clock
+cd runner && go test ./...     # the runner
+scripts/smoke.sh               # every language, with the containers up
+```
+
+The client is plain JavaScript modules in `web/`, with no build step. The lettering is [Routed Gothic](https://webonastick.com/fonts/routed-gothic/) by Darren Embry (SIL Open Font License), modelled on the Leroy lettering sets that technical charts were once drawn with. Code is coloured by [highlight.js](https://highlightjs.org) (BSD licence). Both are kept in the repo.
 
 ## Backlog
 
